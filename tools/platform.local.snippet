@@ -1,0 +1,6 @@
+# NookeelBox hooks (safe for other sketches: runs only when tools exist in the sketch folder).
+
+recipe.hooks.sketch.prebuild.1.pattern.windows=cmd /c if exist "{build.source.path}\tools\arduino_prebuild.py" python "{build.source.path}\tools\arduino_prebuild.py"
+recipe.hooks.sketch.prebuild.1.pattern=python3 "{build.source.path}/tools/arduino_prebuild.py"
+recipe.hooks.sketch.prebuild.1.pattern.linux=python3 "{build.source.path}/tools/arduino_prebuild.py"
+recipe.hooks.sketch.prebuild.1.pattern.osx=python3 "{build.source.path}/tools/arduino_prebuild.py"

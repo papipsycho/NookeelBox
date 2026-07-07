@@ -1,0 +1,197 @@
+#include "SerialSync.h"
+
+#include "Storage.h"
+#include "config.h"
+
+namespace
+{
+constexpr char kSyncToken[] = "NOOKEELBOX_SYNC";
+constexpr char kFilePrefix[] = "FILE ";
+constexpr char kQuitToken[] = "QUIT";
+constexpr char kAckToken[] = "ACK";
+constexpr size_t kSerialChunkSize = 256;
+} // namespace
+
+SerialSync::SerialSync(Storage &storage)
+    : storage_(storage)
+{
+}
+
+bool SerialSync::isActive() const
+{
+    return state_ != State::Idle;
+}
+
+bool SerialSync::isBusy() const
+{
+    return state_ == State::Receiving;
+}
+
+void SerialSync::loop()
+{
+    if (state_ == State::Receiving)
+    {
+        receiveFilePayload();
+        return;
+    }
+
+    while (Serial.available() > 0)
+    {
+        const char character = static_cast<char>(Serial.read());
+        if (character == '\r')
+        {
+            continue;
+        }
+
+        if (character != '\n')
+        {
+            if (lineBuffer_.length() < 120)
+            {
+                lineBuffer_ += character;
+            }
+            continue;
+        }
+
+        const String line = lineBuffer_;
+        lineBuffer_ = String();
+        processLine(line);
+    }
+}
+
+void SerialSync::processLine(const String &line)
+{
+    if (state_ == State::Idle)
+    {
+        if (line != kSyncToken)
+        {
+            return;
+        }
+
+        if (!storage_.isReady())
+        {
+            sendLine("ERR SD not ready");
+            return;
+        }
+
+        state_ = State::Command;
+        sendLine("READY");
+        return;
+    }
+
+    if (state_ != State::Command)
+    {
+        return;
+    }
+
+    if (line == kQuitToken)
+    {
+        storage_.refreshMp3List();
+        state_ = State::Idle;
+        sendLine("BYE");
+        return;
+    }
+
+    if (!line.startsWith(kFilePrefix))
+    {
+        sendLine("ERR Unknown command");
+        return;
+    }
+
+    const int firstSpace = line.indexOf(' ', strlen(kFilePrefix));
+    if (firstSpace < 0)
+    {
+        sendLine("ERR Bad FILE command");
+        return;
+    }
+
+    currentFilename_ = line.substring(strlen(kFilePrefix), firstSpace);
+    expectedBytes_ = static_cast<size_t>(line.substring(firstSpace + 1).toInt());
+    receivedBytes_ = 0;
+    chunkCollected_ = 0;
+    chunkTarget_ = 0;
+
+    if (expectedBytes_ == 0 || currentFilename_.length() == 0)
+    {
+        sendLine("ERR Bad FILE command");
+        return;
+    }
+
+    if (!storage_.beginUpload(currentFilename_))
+    {
+        const String existingPath = String(Config::Directories::Mp3) + "/" + currentFilename_;
+        if (storage_.contains(existingPath))
+        {
+            storage_.removeFile(existingPath);
+        }
+
+        if (!storage_.beginUpload(currentFilename_))
+        {
+            sendLine("ERR Unable to start upload");
+            return;
+        }
+    }
+
+    const size_t remaining = expectedBytes_ - receivedBytes_;
+    chunkTarget_ = remaining < kSerialChunkSize ? remaining : kSerialChunkSize;
+    receiveDeadlineMs_ = millis() + 300000;
+    state_ = State::Receiving;
+    sendLine("OK");
+}
+
+void SerialSync::receiveFilePayload()
+{
+    while (chunkCollected_ < chunkTarget_ && Serial.available() > 0)
+    {
+        chunkBuffer_[chunkCollected_++] = static_cast<uint8_t>(Serial.read());
+    }
+
+    if (chunkCollected_ < chunkTarget_)
+    {
+        if (millis() > receiveDeadlineMs_)
+        {
+            storage_.cancelUpload();
+            state_ = State::Command;
+            sendLine("ERR Timeout");
+        }
+
+        return;
+    }
+
+    if (!storage_.writeUpload(chunkBuffer_, chunkTarget_))
+    {
+        storage_.cancelUpload();
+        state_ = State::Command;
+        sendLine("ERR Write failed");
+        return;
+    }
+
+    receivedBytes_ += chunkTarget_;
+    chunkCollected_ = 0;
+    sendLine(kAckToken);
+
+    if (receivedBytes_ >= expectedBytes_)
+    {
+        if (!storage_.finishUpload())
+        {
+            storage_.cancelUpload();
+            state_ = State::Command;
+            sendLine("ERR Finish failed");
+            return;
+        }
+
+        storage_.flushPendingLogs();
+        state_ = State::Command;
+        const String storedMessage = String("STORED ") + receivedBytes_;
+        sendLine(storedMessage.c_str());
+        return;
+    }
+
+    const size_t remaining = expectedBytes_ - receivedBytes_;
+    chunkTarget_ = remaining < kSerialChunkSize ? remaining : kSerialChunkSize;
+}
+
+void SerialSync::sendLine(const char *message) const
+{
+    Serial.println(message);
+    Serial.flush();
+}
