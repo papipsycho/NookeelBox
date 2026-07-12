@@ -19,9 +19,10 @@ public:
     bool setGain(float gain);
     float gain() const;
     bool play(const char *filename);
+    bool playErrorBeeps();
     void stop();
     void loop();
-    bool isPlaying();
+    bool isPlaying() const;
 
     AudioPlayer(const AudioPlayer &) = delete;
     AudioPlayer &operator=(const AudioPlayer &) = delete;
@@ -36,5 +37,6 @@ private:
     AudioFileSourceSD *source_ = nullptr;
     AudioOutputI2S *output_ = nullptr;
     bool initialized_ = false;
+    bool playbackLocked_ = false;
     uint32_t playStartedMs_ = 0;
 };

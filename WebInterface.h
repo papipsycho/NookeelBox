@@ -15,6 +15,11 @@ public:
     WebInterface(Storage &storage, AudioPlayer &audio, Settings &settings);
 
     bool begin();
+    void disable();
+    void suspendForPlayback();
+    bool resumeIfSuspended();
+    bool isSuspendedForPlayback() const;
+    bool isActive() const;
     void loop();
     bool isUploadSessionActive() const;
     bool restartAccessPoint();
@@ -30,7 +35,11 @@ private:
     void handleUploadData();
     void handleUploadFinished();
     void handleSettings();
+    void handleSettingsBattery();
+    void handleBatteryApi();
+    void handleSettingsLogs();
     void handleSettingsSave();
+    void handleHardwareTest();
     void handleLogo();
     void logUploadEvent(const String &message);
     void sendResultPage(const String &title, const String &message, bool error);
@@ -48,4 +57,6 @@ private:
     size_t uploadSuccessCount_ = 0;
     size_t uploadFailureCount_ = 0;
     String uploadError_;
+    bool active_ = false;
+    bool suspendedForPlayback_ = false;
 };

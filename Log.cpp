@@ -37,6 +37,6 @@ void Log::write(Storage &storage, const char *category, const String &message)
 
     if (!storage.appendLog(category, message))
     {
-        Serial.println("[Log] WARNING: unable to save log entry to SD.");
+        storage.deferLog(category, message);
     }
 }

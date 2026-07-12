@@ -18,7 +18,50 @@ constexpr uint8_t I2sWordSelect = 6;
 
 constexpr uint8_t Sw520 = 1;
 constexpr uint8_t Boot = 9;
+constexpr uint8_t StatusLed = 8;
+// GPIO20 -> 1 kΩ -> LED anode, cathode -> GND.
+constexpr uint8_t BatteryLowLed = 20;
+// SS12D00 center pin; INPUT_PULLUP — LOW = closed = Wi-Fi on.
+constexpr uint8_t WifiSwitch = 21;
+
+constexpr uint8_t GpioDisabled = 255;
+
+// Preferred: TP4056 charger IC on the LiPo board (no VBUS divider needed).
+// CHRG is LOW while USB is charging; STDBY is LOW when full but still on USB.
+// Wire one or both open-drain pins to a free GPIO (internal pull-up is enough).
+constexpr uint8_t UsbChrgDetect = GpioDisabled;
+constexpr uint8_t UsbStdbyDetect = GpioDisabled;
+
+// LiPo voltage via 100k/100k divider: BAT+ -> 100k -> GPIO -> 100k -> GND.
+constexpr uint8_t BatteryAdc = 0;
+constexpr float BatteryDividerRatio = 2.0F;
+constexpr uint32_t BatteryVoltageMinMv = 3000;
+constexpr uint32_t BatteryVoltageMaxMv = 4200;
+constexpr uint8_t BatteryAdcSampleCount = 8;
+
+// Alternate: VBUS/5V via a 100k/100k divider when no TP4056 signal is available.
+constexpr uint8_t UsbPowerDetect = GpioDisabled;
+constexpr uint8_t UsbPowerActiveLevel = HIGH;
 } // namespace Pins
+
+constexpr uint8_t StatusLedActiveLevel = LOW;
+constexpr uint8_t WifiSwitchEnableLevel = LOW;
+constexpr uint32_t WifiSwitchDebounceMs = 50;
+constexpr uint8_t BatteryLowWarnPercent = 20;
+constexpr uint8_t BatteryLowCriticalPercent = 10;
+constexpr uint32_t BatteryLowBlinkHalfPeriodMs = 500;
+constexpr uint32_t BatteryLowSampleIntervalMs = 2000;
+
+// Temporary: log battery runtime to SD every minute. Set false when test is done.
+constexpr bool BatteryRunTestLogEnabled = true;
+constexpr uint32_t BatteryRunTestLogIntervalMs = 60000UL;
+
+// Temporary: log hardware test results to SD every minute. Set false when done.
+constexpr bool HardwareTestLogEnabled = true;
+constexpr uint32_t HardwareTestLogIntervalMs = 60000UL;
+
+// Pause Wi-Fi during tilt-triggered MP3 playback (saves power, avoids brownout/crash).
+constexpr bool SuspendWifiDuringTiltPlayback = true;
 
 namespace Directories
 {

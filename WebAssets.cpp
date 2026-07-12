@@ -16,14 +16,37 @@ const char LogoSvg[] PROGMEM =
     "</svg>";
 
 const char NavStyles[] PROGMEM =
-    "nav{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}"
+    "nav{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;gap:12px}"
     ".brand{display:flex;align-items:center;gap:10px;text-decoration:none;color:inherit}"
     ".brand span{font-size:1.35rem;font-weight:600}"
+    ".nav-end{display:flex;align-items:center;gap:14px;flex-shrink:0}"
+    ".battery{font-weight:600;font-size:.95rem;color:#18794e;background:#e8f5ef;padding:6px 12px;border-radius:999px;white-space:nowrap}"
+    ".battery.low{color:#b42318;background:#fdecec}"
+    ".battery.charging{color:#0f5c3a;background:#dff5ea}"
     "nav .settings{color:#333;text-decoration:none}";
 
 const char NavBrand[] PROGMEM =
     "<a class='brand' href='/'><img src='/logo.png' width='40' height='40' alt='NookeelBox logo'>"
     "<span>NookeelBox</span></a>";
 
+const char NavEndOpen[] PROGMEM = "<div class='nav-end'>";
+
+const char NavBatteryBadge[] PROGMEM =
+    "<span id='battery-badge' class='battery' aria-label='Battery level'>--%</span>";
+
 const char NavSettingsLink[] PROGMEM = "<a class='settings' href='/settings'>Settings</a>";
+
+const char NavEndClose[] PROGMEM = "</div>";
+
+const char BatteryRefreshScript[] PROGMEM =
+    "<script>(function(){function u(b,d){if(!b||!d)return;"
+    "b.classList.remove('low','charging');"
+    "if(d.charging)b.classList.add('charging');"
+    "else if(d.percent<20)b.classList.add('low');}"
+    "function refreshBattery(){fetch('/api/battery').then(function(r){return r.json();})"
+    ".then(function(d){var b=document.getElementById('battery-badge');"
+    "if(b){if(d.ok){b.textContent=d.percent+'%';u(b,d);}else{b.textContent='--%';}}"
+    "var s=document.getElementById('battery-status');"
+    "if(s&&d.ok)s.textContent=d.label;}).catch(function(){});}"
+    "refreshBattery();setInterval(refreshBattery,5000);})();</script>";
 } // namespace WebAssets

@@ -1,5 +1,6 @@
 #include "SerialSync.h"
 
+#include "Log.h"
 #include "Storage.h"
 #include "config.h"
 
@@ -74,6 +75,7 @@ void SerialSync::processLine(const String &line)
         }
 
         state_ = State::Command;
+        Log::write(storage_, "USB", "Serial sync session started.");
         sendLine("READY");
         return;
     }
@@ -87,6 +89,8 @@ void SerialSync::processLine(const String &line)
     {
         storage_.refreshMp3List();
         state_ = State::Idle;
+        Log::write(storage_, "USB", "Serial sync session finished.");
+        storage_.flushPendingLogs();
         sendLine("BYE");
         return;
     }
@@ -135,6 +139,10 @@ void SerialSync::processLine(const String &line)
     chunkTarget_ = remaining < kSerialChunkSize ? remaining : kSerialChunkSize;
     receiveDeadlineMs_ = millis() + 300000;
     state_ = State::Receiving;
+    Log::write(
+        storage_,
+        "USB",
+        String("Receiving ") + currentFilename_ + " (" + expectedBytes_ + " bytes)...");
     sendLine("OK");
 }
 
@@ -181,6 +189,10 @@ void SerialSync::receiveFilePayload()
 
         storage_.flushPendingLogs();
         state_ = State::Command;
+        Log::write(
+            storage_,
+            "USB",
+            String("Stored ") + currentFilename_ + " (" + receivedBytes_ + " bytes).");
         const String storedMessage = String("STORED ") + receivedBytes_;
         sendLine(storedMessage.c_str());
         return;

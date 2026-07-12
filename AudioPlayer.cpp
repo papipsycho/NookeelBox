@@ -1,5 +1,6 @@
 #include "AudioPlayer.h"
 
+#include "CrashBreadcrumb.h"
 #include "Log.h"
 #include "Storage.h"
 #include "config.h"
@@ -8,6 +9,7 @@
 #include <AudioGeneratorMP3.h>
 #include <AudioOutputI2S.h>
 
+#include <math.h>
 #include <new>
 
 AudioPlayer::AudioPlayer(Storage &storage)
@@ -105,6 +107,12 @@ bool AudioPlayer::play(const char *filename)
         return false;
     }
 
+    if (playbackLocked_)
+    {
+        Log::write(storage_, "Audio", "Playback ignored: another MP3 is still playing.");
+        return false;
+    }
+
     if (filename == nullptr || filename[0] == '\0')
     {
         Log::write(storage_, "Audio", "ERROR: empty filename.");
@@ -114,6 +122,7 @@ bool AudioPlayer::play(const char *filename)
     stopPlayback();
 
     Log::write(storage_, "Audio", String("Playing ") + filename + "...");
+    CrashBreadcrumb::setPhase(String("audio:start ") + filename);
     source_ = new (std::nothrow) AudioFileSourceSD(filename);
 
     if (source_ == nullptr || !source_->isOpen())
@@ -134,13 +143,56 @@ bool AudioPlayer::play(const char *filename)
     }
 
     playStartedMs_ = millis();
+    playbackLocked_ = true;
+    CrashBreadcrumb::setPhase(String("audio:decode ") + filename);
+    return true;
+}
+
+bool AudioPlayer::playErrorBeeps()
+{
+    if (!initialized_ || playbackLocked_ || output_ == nullptr)
+    {
+        return false;
+    }
+
+    constexpr int sampleRate = 22050;
+    constexpr float frequency = 320.0F;
+    constexpr int beepMs = 160;
+    constexpr int gapMs = 90;
+    constexpr int beepCount = 3;
+    int16_t samples[2];
+
+    for (int beep = 0; beep < beepCount; ++beep)
+    {
+        const int totalSamples = sampleRate * beepMs / 1000;
+        for (int index = 0; index < totalSamples; ++index)
+        {
+            const float timeSeconds = static_cast<float>(index) / static_cast<float>(sampleRate);
+            const int16_t amplitude = static_cast<int16_t>(
+                8000.0F * sinf(2.0F * static_cast<float>(M_PI) * frequency * timeSeconds));
+            samples[0] = amplitude;
+            samples[1] = amplitude;
+
+            if (!output_->ConsumeSample(samples))
+            {
+                return false;
+            }
+        }
+
+        if (beep + 1 < beepCount)
+        {
+            delay(gapMs);
+        }
+    }
+
     return true;
 }
 
 void AudioPlayer::stop()
 {
-    const bool wasPlaying = isPlaying();
+    const bool wasPlaying = playbackLocked_;
     stopPlayback();
+    playbackLocked_ = false;
 
     if (wasPlaying)
     {
@@ -150,10 +202,13 @@ void AudioPlayer::stop()
 
 void AudioPlayer::loop()
 {
-    if (!isPlaying())
+    if (!playbackLocked_)
     {
         return;
     }
+
+    yield();
+    CrashBreadcrumb::setPhase("audio:decoding");
 
     if (!decoder_->loop())
     {
@@ -166,6 +221,8 @@ void AudioPlayer::loop()
 
         const uint32_t durationMs = millis() - playStartedMs_;
         releaseSource();
+        playbackLocked_ = false;
+        storage_.flushPendingLogs();
 
         if (durationMs < 500)
         {
@@ -179,12 +236,14 @@ void AudioPlayer::loop()
         {
             Log::write(storage_, "Audio", "Playback finished.");
         }
+
+        CrashBreadcrumb::setPhase("idle");
     }
 }
 
-bool AudioPlayer::isPlaying()
+bool AudioPlayer::isPlaying() const
 {
-    return decoder_ != nullptr && decoder_->isRunning();
+    return playbackLocked_;
 }
 
 void AudioPlayer::stopPlayback()
@@ -195,6 +254,7 @@ void AudioPlayer::stopPlayback()
     }
 
     releaseSource();
+    playbackLocked_ = false;
 }
 
 void AudioPlayer::releaseSource()

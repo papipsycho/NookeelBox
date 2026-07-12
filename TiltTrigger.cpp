@@ -1,12 +1,15 @@
 #include "TiltTrigger.h"
 
 #include "AudioPlayer.h"
+#include "CrashBreadcrumb.h"
 #include "Log.h"
 #include "Storage.h"
+#include "WebInterface.h"
+#include "WifiSwitch.h"
 #include "config.h"
 
-TiltTrigger::TiltTrigger(Storage &storage, AudioPlayer &audio)
-    : storage_(storage), audio_(audio)
+TiltTrigger::TiltTrigger(Storage &storage, AudioPlayer &audio, WebInterface &web)
+    : storage_(storage), audio_(audio), web_(web)
 {
 }
 
@@ -17,6 +20,7 @@ void TiltTrigger::begin()
     rawState_ = digitalRead(Config::Pins::Sw520);
     stableState_ = rawState_;
     lastRawChangeMs_ = millis();
+    armed_ = stableState_ != Config::Sw520ActiveLevel;
     initialized_ = true;
 
     Log::write(
@@ -45,11 +49,16 @@ void TiltTrigger::loop()
     {
         stableState_ = rawState_;
 
-        // Playback is requested only on the active edge. Returning to the
-        // inactive state automatically rearms the sensor.
         if (stableState_ == Config::Sw520ActiveLevel)
         {
-            handleActivation();
+            if (armed_)
+            {
+                handleActivation();
+            }
+        }
+        else
+        {
+            armed_ = true;
         }
     }
 }
@@ -59,12 +68,14 @@ void TiltTrigger::handleActivation()
     if (storage_.isBusy())
     {
         Log::write(storage_, "SW520", "Activation ignored: SD upload in progress.");
+        armed_ = false;
         return;
     }
 
     if (audio_.isPlaying())
     {
-        Log::write(storage_, "SW520", "Activation ignored: audio is already playing.");
+        Log::write(storage_, "SW520", "Activation ignored: audio is still playing.");
+        armed_ = false;
         return;
     }
 
@@ -72,9 +83,26 @@ void TiltTrigger::handleActivation()
     if (filename.length() == 0)
     {
         Log::write(storage_, "SW520", "No MP3 file is available.");
+        armed_ = false;
         return;
     }
 
     Log::write(storage_, "SW520", String("Selected file: ") + filename);
-    audio_.play(filename.c_str());
+
+    if (Config::SuspendWifiDuringTiltPlayback && WifiSwitch::isEnabled())
+    {
+        web_.suspendForPlayback();
+    }
+
+    CrashBreadcrumb::setPhase(String("tilt:play ") + filename);
+    if (!audio_.play(filename.c_str()))
+    {
+        Log::write(storage_, "SW520", "Activation ignored: unable to start playback.");
+        if (Config::SuspendWifiDuringTiltPlayback && WifiSwitch::isEnabled())
+        {
+            web_.resumeIfSuspended();
+        }
+    }
+
+    armed_ = false;
 }

@@ -1,11 +1,16 @@
 #include "WebInterface.h"
 
 #include "AudioPlayer.h"
+#include "BatteryMonitor.h"
+#include "HardwareTest.h"
 #include "Log.h"
 #include "Settings.h"
+#include "StatusLed.h"
 #include "Storage.h"
 #include "WebAssets.h"
 #include "logo_png.h"
+
+#include "PowerMode.h"
 
 #include <WiFi.h>
 
@@ -14,14 +19,62 @@ WebInterface::WebInterface(Storage &storage, AudioPlayer &audio, Settings &setti
 {
 }
 
+namespace
+{
+void configureAccessPointRadio()
+{
+    WiFi.setSleep(WIFI_PS_NONE);
+    WiFi.setTxPower(WIFI_POWER_13dBm);
+}
+
+String batteryBadgeHtml()
+{
+    String html = "<span id='battery-badge' class='battery";
+    if (BatteryMonitor::isAvailable())
+    {
+        if (PowerMode::isUsbCableConnected())
+        {
+            html += " charging";
+        }
+        else if (BatteryMonitor::readPercent() < 20)
+        {
+            html += " low";
+        }
+    }
+
+    html += "' aria-label='Battery level'>";
+    if (BatteryMonitor::isAvailable())
+    {
+        html += BatteryMonitor::readPercent();
+        html += "%";
+    }
+    else
+    {
+        html += "--%";
+    }
+
+    html += "</span>";
+    return html;
+}
+} // namespace
+
 bool WebInterface::begin()
 {
+    if (active_)
+    {
+        return true;
+    }
+
     Log::write(storage_, "Web", String("Starting access point ") + settings_.wifiSsid() + "...");
 
+    WiFi.persistent(false);
     WiFi.mode(WIFI_AP);
+    configureAccessPointRadio();
+
     if (!WiFi.softAP(settings_.wifiSsid().c_str(), settings_.wifiPassword().c_str()))
     {
         Log::write(storage_, "Web", "ERROR: unable to create the access point.");
+        active_ = false;
         return false;
     }
 
@@ -45,8 +98,24 @@ bool WebInterface::begin()
         handleSettings();
     });
 
+    server_.on("/settings/battery", HTTP_GET, [this]() {
+        handleSettingsBattery();
+    });
+
+    server_.on("/api/battery", HTTP_GET, [this]() {
+        handleBatteryApi();
+    });
+
+    server_.on("/settings/logs", HTTP_GET, [this]() {
+        handleSettingsLogs();
+    });
+
     server_.on("/settings", HTTP_POST, [this]() {
         handleSettingsSave();
+    });
+
+    server_.on("/settings/hwtest", HTTP_POST, [this]() {
+        handleHardwareTest();
     });
 
     server_.on("/logo.png", HTTP_GET, [this]() {
@@ -72,7 +141,68 @@ bool WebInterface::begin()
         storage_,
         "Web",
         String("Interface available at http://") + WiFi.softAPIP().toString() + "/");
+    active_ = true;
     return true;
+}
+
+void WebInterface::disable()
+{
+    if (!active_)
+    {
+        suspendedForPlayback_ = false;
+        return;
+    }
+
+    server_.stop();
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_OFF);
+    active_ = false;
+    suspendedForPlayback_ = false;
+
+    Log::write(storage_, "Web", "Access point stopped.");
+}
+
+void WebInterface::suspendForPlayback()
+{
+    if (!active_ || suspendedForPlayback_)
+    {
+        return;
+    }
+
+    suspendedForPlayback_ = true;
+    server_.stop();
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_OFF);
+    active_ = false;
+
+    Log::write(storage_, "Web", "Wi-Fi paused during MP3 playback.");
+}
+
+bool WebInterface::resumeIfSuspended()
+{
+    if (!suspendedForPlayback_)
+    {
+        return isActive();
+    }
+
+    suspendedForPlayback_ = false;
+    if (begin())
+    {
+        Log::write(storage_, "Web", "Wi-Fi resumed after MP3 playback.");
+        return true;
+    }
+
+    return false;
+}
+
+bool WebInterface::isSuspendedForPlayback() const
+{
+    return suspendedForPlayback_;
+}
+
+bool WebInterface::isActive() const
+{
+    return active_;
 }
 
 bool WebInterface::restartAccessPoint()
@@ -80,12 +210,17 @@ bool WebInterface::restartAccessPoint()
     WiFi.softAPdisconnect(true);
     delay(100);
 
+    WiFi.mode(WIFI_AP);
+    configureAccessPointRadio();
+
     if (!WiFi.softAP(settings_.wifiSsid().c_str(), settings_.wifiPassword().c_str()))
     {
         Log::write(storage_, "Web", "ERROR: unable to restart the access point.");
+        StatusLed::setState(StatusLedState::WifiError);
         return false;
     }
 
+    StatusLed::setState(StatusLedState::Ready);
     Log::write(
         storage_,
         "Web",
@@ -95,6 +230,11 @@ bool WebInterface::restartAccessPoint()
 
 void WebInterface::loop()
 {
+    if (!active_)
+    {
+        return;
+    }
+
     const bool uploadBusy = uploadSessionActive_ || storage_.isBusy() || currentUploadStarted_;
     const int burstCount = uploadBusy ? Config::UploadLoopBurstCount : 1;
 
@@ -178,7 +318,10 @@ void WebInterface::handleRoot()
         "#play-status.error{color:#b42318}</style></head><body><main>"
         "<nav>");
     server_.sendContent(FPSTR(WebAssets::NavBrand));
+    server_.sendContent(FPSTR(WebAssets::NavEndOpen));
+    server_.sendContent(batteryBadgeHtml());
     server_.sendContent(FPSTR(WebAssets::NavSettingsLink));
+    server_.sendContent(FPSTR(WebAssets::NavEndClose));
     server_.sendContent(
         "</nav><p>Manage audio files on your NookeelBox. You can upload up to ");
     server_.sendContent(String(Config::MaxUploadBatchSize));
@@ -252,7 +395,9 @@ void WebInterface::handleRoot()
         "status.textContent=data.error||'Unable to play';status.className='error';}})"
         ".catch(function(){btn.disabled=false;btn.textContent='Play';"
         "status.textContent='Network error';status.className='error';});"
-        "});});</script></main></body></html>");
+        "});});</script>");
+    server_.sendContent(FPSTR(WebAssets::BatteryRefreshScript));
+    server_.sendContent("</main></body></html>");
     server_.sendContent("");
 }
 
@@ -274,6 +419,15 @@ void WebInterface::handlePlay()
         return;
     }
 
+    if (audio_.isPlaying())
+    {
+        server_.send(
+            409,
+            "application/json; charset=utf-8",
+            "{\"ok\":false,\"error\":\"Another MP3 is still playing.\"}");
+        return;
+    }
+
     if (!audio_.play(path.c_str()))
     {
         server_.send(
@@ -283,6 +437,7 @@ void WebInterface::handlePlay()
         return;
     }
 
+    Log::write(storage_, "Web", String("Play requested from web UI: ") + path);
     server_.send(200, "application/json; charset=utf-8", "{\"ok\":true}");
 }
 
@@ -314,6 +469,7 @@ void WebInterface::handleDelete()
         return;
     }
 
+    Log::write(storage_, "Web", String("Deleted from web UI: ") + path);
     sendResultPage("File deleted", fileDisplayName(path) + " was deleted.", false);
 }
 
@@ -462,6 +618,8 @@ void WebInterface::handleUploadFinished()
 
 void WebInterface::handleSettings()
 {
+    storage_.flushPendingLogs();
+
     String logs;
     storage_.readLog(logs, Config::MaxLogDisplaySize);
 
@@ -479,9 +637,13 @@ void WebInterface::handleSettings()
     page += "small{color:#666}.back{display:inline-block;margin-top:20px}";
     page += "h2{margin-top:32px}pre.log{background:#1e1e1e;color:#d4d4d4;padding:14px;border-radius:8px;overflow-x:auto;font-size:13px;line-height:1.5;max-height:320px;overflow-y:auto;white-space:pre-wrap;word-break:break-word}";
     page += ".log-empty{color:#666;font-style:italic}.volume-row{display:flex;align-items:center;gap:12px}";
-    page += ".volume-row output{min-width:3.5em;font-weight:600}</style></head><body><main><nav>";
+    page += ".volume-row output{min-width:3.5em;font-weight:600}.hw-form{margin-top:12px}</style></head><body><main><nav>";
     page += FPSTR(WebAssets::NavBrand);
-    page += "<a class='settings' href='/'>Files</a></nav><h1>Settings</h1>";
+    page += FPSTR(WebAssets::NavEndOpen);
+    page += batteryBadgeHtml();
+    page += "<a class='settings' href='/'>Files</a>";
+    page += FPSTR(WebAssets::NavEndClose);
+    page += "</nav><h1>Settings</h1>";
     page += "<form action='/settings' method='post'><h2>Wi-Fi</h2>";
     page += "<p>Wi-Fi changes are applied immediately after saving.</p>";
     page += "<label for='ssid'>Network name (SSID)</label><input id='ssid' name='ssid' maxlength='32' required value=\"";
@@ -501,19 +663,88 @@ void WebInterface::handleSettings()
     page += "% is maximum.</small><br><button type='submit'>Save settings</button></form>";
     page += "<script>var g=document.getElementById('gain'),o=document.getElementById('gain-value');";
     page += "if(g&&o){g.oninput=function(){o.textContent=g.value+'%';}};</script>";
-    page += "<h2>Logs</h2>";
+    page += "<h2>Battery</h2><p><small>LiPo voltage via the GPIO divider. Updates every 5 seconds.</small></p>";
+    page += "<p id='battery-status' class='battery-detail'>";
+    page += escapeHtml(BatteryMonitor::formatStatus(PowerMode::isUsbCableConnected()));
+    page += "</p>";
+    page += "<style>.battery-detail{font-size:1.35rem;font-weight:600;margin:8px 0 0}</style>";
+    page += "<h2>Hardware test</h2>";
+    page += "<p>Checks the SD card, tilt sensor, I2S beep, and Wi-Fi access point.</p>";
+    page += "<p><small>Tilt the sensor within 5 seconds after clicking Run. A short beep is played.</small></p>";
+    page += "<form class='hw-form' action='/settings/hwtest' method='post'>";
+    page += "<button type='submit'>Run hardware test</button></form>";
+    page += "<h2>Logs</h2><p><small>Updates automatically every 3 seconds.</small></p>";
+    page += "<pre id='log-view' class='log'>";
     if (logs.length() == 0)
     {
-        page += "<p class='log-empty'>No log entries yet.</p>";
+        page += "No log entries yet.";
     }
     else
     {
-        page += "<pre class='log'>";
         page += escapeHtml(logs);
-        page += "</pre>";
     }
+    page += "</pre>";
+    page += "<script>(function(){var v=document.getElementById('log-view');";
+    page += "function refreshLogs(){fetch('/settings/logs').then(function(r){return r.text();})";
+    page += ".then(function(t){if(!v)return;v.textContent=t.length>0?t:'No log entries yet.';";
+    page += "v.scrollTop=v.scrollHeight;}).catch(function(){});}";
+    page += "refreshLogs();setInterval(refreshLogs,3000);})();</script>";
+    page += FPSTR(WebAssets::BatteryRefreshScript);
     page += "<a class='back' href='/'>Back to files</a></main></body></html>";
     server_.send(200, "text/html; charset=utf-8", page);
+}
+
+void WebInterface::handleSettingsBattery()
+{
+    handleBatteryApi();
+}
+
+void WebInterface::handleBatteryApi()
+{
+    if (!BatteryMonitor::isAvailable())
+    {
+        server_.send(200, "application/json; charset=utf-8", "{\"ok\":false}");
+        return;
+    }
+
+    const bool usbConnected = PowerMode::isUsbCableConnected();
+    const uint8_t percent = BatteryMonitor::readPercent();
+    const uint32_t voltageMv = BatteryMonitor::readVoltageMillivolts();
+
+    char voltageText[12];
+    snprintf(
+        voltageText,
+        sizeof(voltageText),
+        "%lu.%02lu",
+        voltageMv / 1000UL,
+        (voltageMv % 1000UL) / 10UL);
+
+    String json;
+    json.reserve(160);
+    json = "{\"ok\":true,\"percent\":";
+    json += percent;
+    json += ",\"voltage\":\"";
+    json += voltageText;
+    json += "\",\"charging\":";
+    json += usbConnected ? "true" : "false";
+    json += ",\"label\":\"";
+    json += percent;
+    json += "% (";
+    json += voltageText;
+    json += " V)";
+    json += usbConnected ? " — USB connected" : " — on battery";
+    json += "\"}";
+
+    server_.send(200, "application/json; charset=utf-8", json);
+}
+
+void WebInterface::handleSettingsLogs()
+{
+    storage_.flushPendingLogs();
+
+    String logs;
+    storage_.readLog(logs, Config::MaxLogDisplaySize);
+    server_.send(200, "text/plain; charset=utf-8", logs);
 }
 
 void WebInterface::handleSettingsSave()
@@ -591,6 +822,67 @@ void WebInterface::handleSettingsSave()
         "Settings saved",
         "Volume updated.",
         false);
+}
+
+void WebInterface::handleHardwareTest()
+{
+    HardwareTestItem items[HardwareTestItemCount];
+    const int passedCount = HardwareTest::runWebDiagnostics(storage_, settings_, audio_, items);
+    const bool allPassed = passedCount == HardwareTestItemCount;
+
+    Log::write(
+        storage_,
+        "HardwareTest",
+        String("Web diagnostics: ") + passedCount + "/" + HardwareTestItemCount +
+            (allPassed ? " OK" : " - check wiring"));
+
+    String page;
+    page.reserve(1800);
+    page = "<!doctype html><html lang='en'><head><meta charset='utf-8'>";
+    page += "<meta name='viewport' content='width=device-width,initial-scale=1'><title>Hardware test</title>";
+    page += "<link rel='icon' href='/logo.png' type='image/png'>";
+    page += "<style>body{font-family:system-ui,sans-serif;max-width:620px;margin:40px auto;padding:0 18px;background:#f6f4ef;color:#242424}";
+    page += "main{background:white;padding:24px;border-radius:16px;box-shadow:0 4px 24px #0001}";
+    page += FPSTR(WebAssets::NavStyles);
+    page += "h1{margin-top:0}.hw-results{list-style:none;padding:0;margin:20px 0 0}";
+    page += ".hw-results li{padding:14px;border-radius:10px;margin-bottom:10px;border:1px solid #ddd}";
+    page += ".hw-results li.ok{background:#edfbf3;border-color:#86d4a8}";
+    page += ".hw-results li.fail{background:#fef3f2;border-color:#f2b8b5}";
+    page += ".hw-results li.skip{background:#f8f4e8;border-color:#d9c78a}";
+    page += ".hw-results strong{display:block;margin-bottom:4px}";
+    page += ".hw-results small{color:#555;line-height:1.4}";
+    page += allPassed ? ".hw-summary{color:#18794e}" : ".hw-summary{color:#b42318}";
+    page += "button{border:0;border-radius:8px;padding:10px 15px;background:#252525;color:white;cursor:pointer}";
+    page += "a{display:inline-block;margin-top:16px;color:#333;margin-right:16px}</style></head><body><main><nav>";
+    page += FPSTR(WebAssets::NavBrand);
+    page += "<a class='settings' href='/settings'>Settings</a></nav><h1>Hardware test</h1>";
+    page += "<ul class='hw-results'>";
+
+    for (int index = 0; index < HardwareTestItemCount; ++index)
+    {
+        const char *cssClass = items[index].skipped ? "skip" : (items[index].passed ? "ok" : "fail");
+        const char *label = HardwareTest::verdictLabel(items[index]);
+        page += "<li class='";
+        page += cssClass;
+        page += "'><strong>";
+        page += escapeHtml(items[index].name);
+        page += " — ";
+        page += label;
+        page += "</strong><small>";
+        page += escapeHtml(items[index].detail);
+        page += "</small></li>";
+    }
+
+    page += "</ul><p class='hw-summary'>Result: ";
+    page += passedCount;
+    page += "/";
+    page += HardwareTestItemCount;
+    page += allPassed ? " — all checks passed." : " — check the wiring.";
+    page += "</p><a href='/settings'>Back to settings</a>";
+    page += "<form action='/settings/hwtest' method='post' style='display:inline;margin-left:16px'>";
+    page += "<button type='submit'>Run again</button></form></main></body></html>";
+
+    server_.send(200, "text/html; charset=utf-8", page);
 }
 
 void WebInterface::sendResultPage(const String &title, const String &message, bool error)

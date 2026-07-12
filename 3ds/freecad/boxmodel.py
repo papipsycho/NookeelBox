@@ -23,7 +23,7 @@ from FreeCAD import Vector, Rotation, Placement
 import math
 import os
 
-STEP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "models")
+STEP_DIR = "C:\\Users\\julie\\Documents\\work\\Nokeelbox"
 STEP_FILES = {
     "battery":  "lipo_603449_cell_only.step",
     "sw520d":   "sw520d_module__1_.step",
@@ -159,7 +159,10 @@ SW_PLOT_OVERSHOOT = 5.0  # longueur de barre SOUS le trou (la barre s'arrete 5 m
 # ============================================================================
 # OUVERTURES PAROI CYLINDRIQUE
 # ============================================================================
-SS_OPENING  = dict(angle=180, width=8.5, height=4.5, z=24)   # trou connecteur paroi : 8.5 large x 4.5 haut
+SS_OPENING  = dict(angle=180, width=8.5, height=4.6, z=24)   # trou connecteur paroi : 8.5 large x 4.5 haut
+# 2e bouton : meme taille, plus haut (regle 'z' pour la hauteur, 'angle' pour la position autour)
+SS_OPENING2 = dict(angle=180, width=8.5, height=4.6, z=50)   # 2e bouton (12 mm au-dessus du 1er)
+ADD_BTN2    = True    # True = perce le 2e bouton
 
 # --- Connecteur USB-C DEPORTE monte sur le COUVERCLE (nouvelle archi) ---
 # La SD reste dans le DFPlayer (on devisse le couvercle pour la changer) :
@@ -181,6 +184,18 @@ USBC_SEAT_DEEP = 1.5     # logement : profondeur depuis le DESSUS (rester < WALL
 USBC_SCREWS    = False   # False = PAS de trous : on visse directement dans le couvercle
 USBC_SCREW_SPACING = 16.0  # entraxe des 2 vis dans les oreilles (mm)
 USBC_SCREW_R   = 1.5     # rayon des trous de vis (M2.5/M3 auto-taraud ~1.4-1.6)
+
+# --- LED 5 mm sur le COUVERCLE ---
+# La LED s'insere par le DESSOUS : son corps (5 mm) passe dans un logement large
+# jusqu'a un epaulement, et sa tete ressort par le trou du dessus.
+LED_ADD       = True    # True = perce l'emplacement LED
+LED_POS_X     = -30.0   # position sur le couvercle (X)
+LED_POS_Y     = 0.0     # position sur le couvercle (Y)
+LED_DIA       = 5.0     # diametre nominal de la LED
+LED_JEU       = 0.3     # jeu sur le diametre (trou = LED_DIA + LED_JEU)
+LED_LIP       = 0.8     # epaulement : de combien le trou du DESSUS est plus etroit
+                        #   (retient la LED ; 0 = trou droit traversant)
+LED_SEAT_DEEP = 1.5     # profondeur du logement large depuis le DESSOUS (< WALL=2.5)
 
 # ============================================================================
 # LOGO (chauve-souris) grave sur le FOND de la boite du bas
@@ -264,6 +279,9 @@ for x, y in boss_pts:
 # Découpes radiales (uniquement interrupteur)
 body = body.cut(make_radial_box_cut(
     SS_OPENING['angle'], SS_OPENING['width'], SS_OPENING['height'], SS_OPENING['z']))
+if ADD_BTN2:
+    body = body.cut(make_radial_box_cut(
+        SS_OPENING2['angle'], SS_OPENING2['width'], SS_OPENING2['height'], SS_OPENING2['z']))
 
 # ============================================================================
 # GRAVURE DU LOGO sur le fond exterieur (Z=0) de la boite du bas
@@ -339,93 +357,110 @@ if MOUNT_ON_PLATEAU and PEG_INTO_BODY:
 LOGO_RECESS  = True
 LOGO_ANGLE   = 0.0     # position autour de la boite (deg ; 0=+X, 90=+Y, 180=cote connecteur)
 LOGO_Z       = 35.0    # hauteur du CENTRE du logo sur la paroi (mm)
-RECESS_DEPTH = 1.5     # profondeur de la cuvette (= epaisseur du badge -> a fleur)
+RECESS_DEPTH = 1.6     # profondeur (badge 1.5mm + 0.1 -> legerement en retrait, plus sur)
 RECESS_MARGIN= 0.8     # depassement au-dessus de la surface (coupe franche)
 LOGO_MIRROR  = False   # True = miroir G/D si la cuvette sort inversee vs le badge
-LOGO_XC      = 5.61    # centre X de la silhouette (repere du logo d'origine)
-LOGO_YC      = -17.33  # centre Y de la silhouette
+LOGO_XC      = 6.00    # centre X de la silhouette (nouveau logo v7)
+LOGO_YC      = -17.70  # centre Y de la silhouette (nouveau logo v7)
 LOGO_OUTLINE = [
-        (-26.972, -13.007),
-        (-24.571, -11.596),
-        (-22.931, -7.592),
-        (-22.927, -4.442),
-        (-24.960, -2.624),
-        (-24.878, -1.965),
-        (-19.706, -2.316),
-        (-13.134, -4.562),
-        (-9.077, -0.379),
-        (-3.639, 2.848),
-        (-1.616, 7.969),
-        (-1.050, 7.186),
-        (-0.586, 3.888),
-        (6.551, 4.571),
-        (12.200, 3.552),
-        (12.428, 7.443),
-        (13.179, 7.730),
-        (15.579, 2.118),
-        (20.173, -0.925),
-        (23.682, -4.716),
-        (31.796, -1.983),
-        (36.137, -2.200),
-        (36.354, -2.824),
-        (33.873, -4.147),
-        (33.715, -7.003),
-        (35.933, -12.139),
-        (38.200, -13.466),
-        (36.420, -14.475),
-        (35.701, -15.878),
-        (35.786, -17.765),
-        (37.023, -19.825),
-        (33.406, -19.859),
-        (30.867, -21.099),
-        (29.127, -24.070),
-        (28.656, -28.780),
-        (28.182, -28.797),
-        (27.482, -27.499),
-        (26.265, -27.331),
-        (23.594, -31.974),
-        (19.720, -36.039),
-        (15.826, -38.624),
-        (12.318, -40.089),
-        (11.542, -41.601),
-        (11.064, -40.624),
-        (9.723, -42.529),
-        (8.166, -42.212),
-        (8.256, -41.012),
-        (1.908, -40.975),
-        (2.236, -42.225),
-        (1.394, -42.631),
-        (-0.584, -40.495),
-        (-0.508, -41.506),
-        (-1.115, -41.718),
-        (-2.472, -39.874),
-        (-6.587, -37.919),
-        (-10.406, -35.032),
-        (-13.692, -31.192),
-        (-16.192, -26.383),
-        (-18.155, -27.943),
-        (-17.655, -24.910),
-        (-19.066, -21.438),
-        (-21.921, -19.368),
-        (-24.999, -19.322),
-        (-24.557, -15.186),
+        (-26.607, -13.389),
+        (-24.341, -11.876),
+        (-22.656, -7.791),
+        (-22.691, -4.580),
+        (-24.514, -3.115),
+        (-24.511, -2.151),
+        (-19.445, -2.514),
+        (-12.780, -4.737),
+        (-8.613, -0.492),
+        (-3.296, 2.630),
+        (-1.758, 7.219),
+        (-1.173, 7.699),
+        (-0.623, 7.288),
+        (-0.071, 3.741),
+        (7.385, 4.359),
+        (12.569, 3.401),
+        (12.858, 7.197),
+        (13.605, 7.508),
+        (16.123, 1.888),
+        (20.477, -0.953),
+        (24.175, -4.881),
+        (31.764, -2.296),
+        (36.519, -2.354),
+        (36.919, -2.709),
+        (36.945, -2.965),
+        (36.900, -3.083),
+        (36.879, -3.117),
+        (36.861, -3.141),
+        (36.852, -3.151),
+        (36.842, -3.164),
+        (34.365, -4.711),
+        (34.298, -7.318),
+        (36.334, -12.145),
+        (38.608, -13.841),
+        (36.913, -14.965),
+        (36.275, -16.345),
+        (36.400, -18.128),
+        (37.523, -20.163),
+        (33.776, -20.349),
+        (31.379, -21.565),
+        (29.723, -24.392),
+        (29.184, -28.943),
+        (26.789, -27.787),
+        (23.940, -32.658),
+        (19.935, -36.726),
+        (16.754, -38.847),
+        (12.870, -40.536),
+        (12.056, -41.992),
+        (11.410, -41.383),
+        (10.242, -43.004),
+        (8.569, -42.648),
+        (8.558, -41.508),
+        (2.484, -41.471),
+        (2.717, -42.656),
+        (1.863, -43.101),
+        (-0.015, -41.237),
+        (-0.137, -42.039),
+        (-0.737, -42.146),
+        (-2.117, -40.333),
+        (-6.954, -37.944),
+        (-9.727, -35.767),
+        (-13.434, -31.494),
+        (-15.835, -26.857),
+        (-16.807, -27.245),
+        (-17.296, -28.307),
+        (-17.834, -28.251),
+        (-17.338, -25.276),
+        (-18.612, -22.086),
+        (-21.328, -19.888),
+        (-24.658, -19.753),
+        (-24.305, -15.474),
     ]
 if LOGO_RECESS:
     try:
         _msgn = -1.0 if LOGO_MIRROR else 1.0
         _ro = R_OUT + RECESS_MARGIN
         _ri = R_OUT - RECESS_DEPTH
+        # 1) prisme silhouette ETENDU radialement (ses caps plats tombent HORS de la
+        #    bande [_ri,_ro], donc n'influencent pas le fond)
+        _rlo = _ri - 3.0; _rhi = _ro + 3.0
         _outer = []; _inner = []
         for (_lx, _ly) in LOGO_OUTLINE:
             _th = _msgn * (_lx - LOGO_XC) / R_OUT
             _h  = _ly - LOGO_YC
-            _outer.append(Vector(_ro*math.cos(_th), _ro*math.sin(_th), _h))
-            _inner.append(Vector(_ri*math.cos(_th), _ri*math.sin(_th), _h))
+            _outer.append(Vector(_rhi*math.cos(_th), _rhi*math.sin(_th), _h))
+            _inner.append(Vector(_rlo*math.cos(_th), _rlo*math.sin(_th), _h))
         _outer.append(_outer[0]); _inner.append(_inner[0])
-        _cut = Part.makeLoft([Part.makePolygon(_inner), Part.makePolygon(_outer)], True)
+        _prism = Part.makeLoft([Part.makePolygon(_inner), Part.makePolygon(_outer)], True)
+        # 2) coquille cylindrique entre _ri et _ro -> impose un FOND CYLINDRIQUE
+        #    (profondeur uniforme qui suit la courbure, au lieu d'une corde plate)
+        _hh = 100.0
+        _shell = Part.makeCylinder(_ro, _hh, Vector(0, 0, -_hh/2.0)).cut(
+                 Part.makeCylinder(_ri, _hh + 2, Vector(0, 0, -_hh/2.0 - 1)))
+        # 3) cuvette = intersection prisme ∩ coquille
+        _cut = _prism.common(_shell)
         _cut.Placement = Placement(Vector(0, 0, LOGO_Z), Rotation(Vector(0, 0, 1), LOGO_ANGLE))
         body = body.cut(_cut)
-        App.Console.PrintMessage("Cuvette logo creusee (natif ; angle %s, Z %s).\n" % (LOGO_ANGLE, LOGO_Z))
+        App.Console.PrintMessage("Cuvette logo creusee (fond cylindrique ; angle %s, Z %s).\n" % (LOGO_ANGLE, LOGO_Z))
     except Exception as _e:
         App.Console.PrintWarning("Cuvette logo echec : " + str(_e) + "\n")
 
@@ -479,14 +514,39 @@ _usbc.Placement = Placement(Vector(USBC_POS_X, USBC_POS_Y, 0),
                             Rotation(Vector(0, 0, 1), USBC_ROT))
 lid_plate = lid_plate.cut(_usbc)
 
-# --- Trous de son dans le couvercle (sous le haut-parleur centré) ---
-SH_R = 0.9
+# --- Emplacement LED 5 mm dans le couvercle ---
+if LED_ADD:
+    _ledr = (LED_DIA + LED_JEU) / 2.0
+    # trou traversant (la tete de la LED sort par le dessus), retreci par l'epaulement
+    _lt = Part.makeCylinder(max(0.5, _ledr - LED_LIP), WALL + 10,
+                            Vector(LED_POS_X, LED_POS_Y, BOX_H - 5))
+    lid_plate = lid_plate.cut(_lt)
+    # logement large creuse par le DESSOUS -> l'epaulement retient le corps de la LED
+    _ls = Part.makeCylinder(_ledr, LED_SEAT_DEEP + 1,
+                            Vector(LED_POS_X, LED_POS_Y, BOX_H - 1))
+    lid_plate = lid_plate.cut(_ls)
+    App.Console.PrintMessage("Emplacement LED 5mm perce (X %s, Y %s).\n" % (LED_POS_X, LED_POS_Y))
+
+# --- Trous de son dans le couvercle (sous le haut-parleur OVALE 25 x 35) ---
+SPK_W     = 25.0   # largeur du HP ovale (X)
+SPK_L     = 35.0   # longueur du HP ovale (Y)  (echange W/L pour tourner l'ovale)
+SH_ANGLE  = 0.0    # rotation de l'ovale des trous (deg)
+SH_R      = 1.0    # rayon des trous de son
+SH_PITCH  = 3.5    # entraxe de la grille de trous
+SH_MARGIN = 4.0    # retrait des trous par rapport au bord de l'ovale
 spk_cx, spk_cy = SPK_POS.x, SPK_POS.y
-sound_pts = [(spk_cx, spk_cy)]
-for r, n in [(5, 6), (8.5, 12)]:
-    for i in range(n):
-        a = i * 2 * math.pi / n
-        sound_pts.append((spk_cx + r*math.cos(a), spk_cy + r*math.sin(a)))
+_shax = (SPK_W - SH_MARGIN) / 2.0      # demi-axes de l'ellipse couverte par les trous
+_shay = (SPK_L - SH_MARGIN) / 2.0
+_shca = math.cos(math.radians(SH_ANGLE)); _shsa = math.sin(math.radians(SH_ANGLE))
+sound_pts = []
+_snx = int(_shax // SH_PITCH); _sny = int(_shay // SH_PITCH)
+for _si in range(-_snx, _snx + 1):
+    for _sj in range(-_sny, _sny + 1):
+        _sx = _si * SH_PITCH; _sy = _sj * SH_PITCH
+        if (_sx/_shax)**2 + (_sy/_shay)**2 <= 1.0:   # garde seulement dans l'ellipse
+            _rx = _sx*_shca - _sy*_shsa               # tourne l'ovale
+            _ry = _sx*_shsa + _sy*_shca
+            sound_pts.append((spk_cx + _rx, spk_cy + _ry))
 for hx, hy in sound_pts:
     h = Part.makeCylinder(SH_R, WALL + 10, Vector(hx, hy, BOX_H - 5))
     lid_plate = lid_plate.cut(h)

@@ -10,14 +10,10 @@
 
 bool Storage::begin()
 {
-    // The sketch setup remains minimal, so the first service also starts the
-    // serial channel used by every component for diagnostics.
-    Serial.begin(Config::SerialBaudRate);
-    Serial.println();
-    Serial.println("[Storage] Initializing SD card...");
-
     files_.clear();
     ready_ = false;
+
+    note("Initializing SD card...");
 
     spi_.begin(
         Config::Pins::SdClock,
@@ -27,7 +23,7 @@ bool Storage::begin()
 
     if (!SD.begin(Config::Pins::SdCs, spi_, Config::SdSpiFrequency))
     {
-        Serial.println("[Storage] ERROR: SD card not detected.");
+        note("ERROR: SD card not detected.");
         return false;
     }
 
@@ -74,19 +70,25 @@ void Storage::deferLog(const char *category, const String &message)
 
 void Storage::flushPendingLogs()
 {
-    if (!ready_ || pendingLogs_.empty())
+    if (pendingLogs_.empty() || !ready_ || uploadFile_)
     {
-        pendingLogs_.clear();
         return;
     }
 
-    const std::vector<PendingLogEntry> entries = pendingLogs_;
-    pendingLogs_.clear();
+    std::vector<PendingLogEntry> remaining;
+    remaining.reserve(pendingLogs_.size());
 
-    for (const PendingLogEntry &entry : entries)
+    for (const PendingLogEntry &entry : pendingLogs_)
     {
-        appendLog(entry.category.c_str(), entry.message);
+        if (appendLog(entry.category.c_str(), entry.message))
+        {
+            continue;
+        }
+
+        remaining.push_back(entry);
     }
+
+    pendingLogs_.swap(remaining);
 }
 
 bool Storage::ensureDirectory(const char *path)

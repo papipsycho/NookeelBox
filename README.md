@@ -63,6 +63,43 @@ The MAX98357A is rated for **3 W into 4 Ω** (about 2.3 W into 8 Ω). A 4 Ω spe
 
 By default the sensor is active at `LOW`. If it behaves backwards, change `Config::Sw520ActiveLevel` to `HIGH` in `config.h`.
 
+### Status LED
+
+The ESP32-C3 SuperMini **onboard LED** (GPIO8) shows boot health:
+
+| LED pattern | Meaning |
+|---|---|
+| **Solid on** | SD + audio OK (battery mode), or SD + Wi-Fi OK (USB plugged) |
+| **Slow blink** | Boot in progress, or SD/audio error |
+| **Fast blink** | USB plugged but Wi-Fi failed |
+| **3 low beeps** | Wi-Fi failed at boot (if audio is available) |
+
+Logs also record the ESP32 **reset reason** at boot (`power-on`, `brownout`, `panic/crash`, `software reset`, etc.). After an abnormal reset, the log also includes the **last activity** captured before the crash (e.g. `tilt:play /MP3/foo.mp3`).
+
+### Power and Wi-Fi
+
+The LiPo battery powers the box all the time. **Wi-Fi is only enabled when USB-C is plugged in** (charger or PC) to save battery. On battery alone, tilt-to-play still works.
+
+**USB detection wiring (required):**
+
+The ESP32-C3 cannot tell by itself whether USB-C is plugged in. Use a signal from your **TP4056** charger board (already on the LiPo module):
+
+| TP4056 pin | When USB is plugged | Wire to |
+|---|---|---|
+| **CHRG** | LOW while charging | GPIO0 (default in `config.h`) |
+| **STDBY** | LOW when full but still on USB | Optional second GPIO |
+
+With only **CHRG** wired, Wi-Fi turns on while charging. If you also wire **STDBY**, Wi-Fi stays on when the battery is full but USB is still connected.
+
+Alternate: connect **USB 5V/VBUS** to a GPIO through a **100 kΩ / 100 kΩ** divider and set `UsbPowerDetect` in `config.h` (set `UsbChrgDetect = 255` if you use this instead).
+
+| USB-C | LiPo | Wi-Fi | Tilt play |
+|---|---|---|---|
+| Unplugged | Yes | Off | Yes |
+| Plugged | Yes (charging) | On | Yes |
+
+Set `ForceWifiOn = true` only for bench testing. Set `AllowWifiOnUsbHost = true` only if you want Wi-Fi when a PC opens the serial port (development).
+
 ## microSD card
 
 1. Format the card as FAT32.
@@ -121,6 +158,7 @@ Existing files are never overwritten silently — delete a file first, then uplo
 
 - **Wi-Fi** — SSID (1–32 chars) and password (8–63 chars). Applied immediately after saving.
 - **Volume** — Speaker gain from 0% to 200%. Saved to `/CONFIG/audio.cfg`.
+- **Hardware test** — Runs SD, tilt sensor, I2S beep, and Wi-Fi checks and shows results on screen.
 - **Logs** — Recent events from `/LOG/nookeelbox.log`.
 
 Config files on the SD card:
@@ -139,7 +177,7 @@ Config files on the SD card:
 
 ### Wiring test at boot
 
-Hold the tilt sensor in its active position during power-on to run the interactive wiring test (SD, sensor, I2S beep, Wi-Fi). Restart without tilting to boot normally.
+Hold the tilt sensor in its active position during power-on to run the interactive wiring test (SD, sensor, I2S beep, Wi-Fi). When the test finishes, **NookeelBox continues starting** and the normal Wi-Fi access point (`NookeelBox`) comes up automatically.
 
 ## Developer workflow
 
@@ -194,6 +232,9 @@ For day-to-day use, uploading MP3s over **Wi-Fi** is usually simpler.
 | `WebAssets.h/.cpp` | Nav HTML/CSS and SVG logo fallback |
 | `SerialSync.h/.cpp` | USB serial MP3 transfer |
 | `BootReset.h/.cpp` | Triple-press BOOT factory Wi-Fi reset |
+| `BootDiag.h/.cpp` | ESP32 reset reason logging at boot |
+| `PowerMode.h/.cpp` | USB plug detection (TP4056 GPIO) and Wi-Fi power management |
+| `StatusLed.h/.cpp` | Onboard LED status patterns (GPIO8) |
 | `HardwareTest.h/.cpp` | Interactive wiring test at boot |
 | `Log.h/.cpp` | Serial and SD logging |
 | `logo_png.h/.cpp` | Embedded logo (generated) |
@@ -217,6 +258,7 @@ For day-to-day use, uploading MP3s over **Wi-Fi** is usually simpler.
 | Upload rejected | `.mp3` extension, valid filename, no duplicate name |
 | `push_to_box.py` access denied | Close Serial Monitor; retry after a few seconds |
 | Forgot Wi-Fi password | Triple-press BOOT or delete `wifi.cfg` on SD |
-| Build out of space | Larger app partition; keep logo at 64×64 PNG |
+| LED off or flickering, no Wi-Fi | Weak power — use LiPo or a solid 5V supply; check logs for `brownout` reset |
+| Works on PC USB only | Charger cable may be charge-only, or supply too weak for Wi-Fi |
 
 Serial logs are also available under **Settings → Logs** in the web UI.
