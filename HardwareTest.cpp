@@ -1,6 +1,7 @@
 #include "HardwareTest.h"
 
 #include "AudioPlayer.h"
+#include "BatteryMonitor.h"
 #include "Log.h"
 #include "Settings.h"
 #include "Storage.h"
@@ -143,6 +144,43 @@ bool HardwareTest::testSdCardViaStorage(Storage &storage, String &detail)
     detail += storage.count();
     detail += " MP3 file(s). SPI pins: CS=10, MOSI=7, MISO=2, SCK=3.";
     return true;
+}
+
+bool HardwareTest::testBattery(String &detail)
+{
+    detail = String();
+
+    if (!BatteryMonitor::isAvailable())
+    {
+        detail = "Battery ADC not configured or reading invalid.";
+        return false;
+    }
+
+    const uint32_t millivolts = BatteryMonitor::voltageMillivolts();
+    const uint8_t percent = BatteryMonitor::percent();
+
+    char voltageText[12];
+    snprintf(
+        voltageText,
+        sizeof(voltageText),
+        "%lu.%02lu",
+        millivolts / 1000UL,
+        (millivolts % 1000UL) / 10UL);
+
+    detail = String(voltageText);
+    detail += " V, ";
+    detail += percent;
+    detail += "%, state ";
+    detail += BatteryMonitor::stateLabel();
+    detail += ". Playback ";
+    detail += BatteryMonitor::allowPlayback() ? "allowed" : "disabled";
+
+    if (BatteryMonitor::state() == BatteryMonitor::BatteryState::Critical)
+    {
+        return false;
+    }
+
+    return BatteryMonitor::allowPlayback();
 }
 
 bool HardwareTest::testSw520(String &detail, uint32_t timeoutMs, bool promptUser)
@@ -345,6 +383,15 @@ int HardwareTest::runWebDiagnostics(
         ++passedCount;
     }
 
+    items[4].name = "Battery";
+    items[4].passed = testBattery(detail);
+    items[4].skipped = false;
+    items[4].detail = detail;
+    if (items[4].passed)
+    {
+        ++passedCount;
+    }
+
     return passedCount;
 }
 
@@ -396,16 +443,15 @@ int HardwareTest::collectBootItems(
         ++passedCount;
     }
 
-    return passedCount;
-}
+    initItem(items[4], "Battery");
+    items[4].passed = testBattery(detail);
+    items[4].detail = detail;
+    if (items[4].passed)
+    {
+        ++passedCount;
+    }
 
-int HardwareTest::collectPeriodicItems(
-    Storage &storage,
-    Settings &settings,
-    bool audioReady,
-    HardwareTestItem items[HardwareTestItemCount])
-{
-    return collectBootItems(storage, settings, audioReady, items);
+    return passedCount;
 }
 
 void HardwareTest::logItemsToStorage(Storage &storage, const HardwareTestItem items[HardwareTestItemCount])
@@ -492,35 +538,6 @@ void HardwareTest::writeStartupReport(Storage &storage, Settings &settings, bool
     Serial.flush();
 }
 
-void HardwareTest::writePeriodicReport(
-    Storage &storage,
-    Settings &settings,
-    bool audioReady,
-    uint32_t tick)
-{
-    HardwareTestItem items[HardwareTestItemCount];
-    const int passedCount = collectPeriodicItems(storage, settings, audioReady, items);
-    int skippedCount = 0;
-    for (int index = 0; index < HardwareTestItemCount; ++index)
-    {
-        if (items[index].skipped)
-        {
-            ++skippedCount;
-        }
-    }
-
-    Log::write(
-        storage,
-        "HardwareTest",
-        String("Periodic check #") + tick + " — starting (SD + Wi-Fi only; sensor/audio need manual test).");
-
-    logItemsToStorage(storage, items);
-    Log::write(
-        storage,
-        "HardwareTest",
-        formatResultSummary(passedCount, skippedCount, HardwareTestItemCount, tick));
-}
-
 void HardwareTest::runInteractive(Storage &storage)
 {
     waitForSerial();
@@ -531,7 +548,7 @@ void HardwareTest::runInteractive(Storage &storage)
     String detail;
     bool passed = false;
 
-    Serial.println("[1/4] microSD card");
+    Serial.println("[1/5] microSD card");
     passed = testSdCardViaStorage(storage, detail);
     if (passed)
     {
@@ -540,7 +557,7 @@ void HardwareTest::runInteractive(Storage &storage)
     printLine("microSD card", passed, detail);
     Serial.println();
 
-    Serial.println("[2/4] SW-520 sensor");
+    Serial.println("[2/5] SW-520 sensor");
     passed = testSw520(detail, Sw520InteractiveTimeoutMs, true);
     if (passed)
     {
@@ -549,7 +566,7 @@ void HardwareTest::runInteractive(Storage &storage)
     printLine("SW-520 sensor", passed, detail);
     Serial.println();
 
-    Serial.println("[3/4] MAX98357A audio (I2S)");
+    Serial.println("[3/5] MAX98357A audio (I2S)");
     passed = testAudio(detail, Config::AudioGain);
     if (passed)
     {
@@ -558,13 +575,22 @@ void HardwareTest::runInteractive(Storage &storage)
     printLine("I2S audio", passed, detail);
     Serial.println();
 
-    Serial.println("[4/4] Wi-Fi");
+    Serial.println("[4/5] Wi-Fi");
     passed = testWifi(detail);
     if (passed)
     {
         ++passedCount;
     }
     printLine("Wi-Fi", passed, detail);
+    Serial.println();
+
+    Serial.println("[5/5] Battery");
+    passed = testBattery(detail);
+    if (passed)
+    {
+        ++passedCount;
+    }
+    printLine("Battery", passed, detail);
 
     printFooter(passedCount, totalCount, true);
 

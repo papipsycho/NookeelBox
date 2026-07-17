@@ -14,7 +14,7 @@ struct HardwareTestItem
     String detail;
 };
 
-constexpr int HardwareTestItemCount = 4;
+constexpr int HardwareTestItemCount = 5;
 
 class HardwareTest
 {
@@ -32,22 +32,10 @@ public:
     // Prints boot diagnostics to Serial and saves them to the SD log.
     static void writeStartupReport(Storage &storage, Settings &settings, bool audioReady);
 
-    // Quick non-interactive check for periodic logging (no beep, no tilt wait).
-    static void writePeriodicReport(
-        Storage &storage,
-        Settings &settings,
-        bool audioReady,
-        uint32_t tick);
-
     static const char *verdictLabel(const HardwareTestItem &item);
 
 private:
     static int collectBootItems(
-        Storage &storage,
-        Settings &settings,
-        bool audioReady,
-        HardwareTestItem items[HardwareTestItemCount]);
-    static int collectPeriodicItems(
         Storage &storage,
         Settings &settings,
         bool audioReady,
@@ -59,6 +47,7 @@ private:
     static bool testAudio(String &detail, float gain);
     static bool testWifi(String &detail);
     static bool testWifiAp(String &detail, const String &ssid);
+    static bool testBattery(String &detail);
     static void printLine(const char *label, bool passed, const String &detail);
     static void printHeader(const char *title);
     static void printFooter(int passedCount, int totalCount, bool interactive);

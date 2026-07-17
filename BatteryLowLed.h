@@ -5,5 +5,6 @@
 namespace BatteryLowLed
 {
 void begin();
-void loop();
+// readyToPlay = SD + audio OK (tilt peut déclencher un son).
+void loop(bool readyToPlay);
 } // namespace BatteryLowLed

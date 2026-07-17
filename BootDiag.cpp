@@ -1,5 +1,6 @@
 #include "BootDiag.h"
 
+#include "BatteryMonitor.h"
 #include "CrashBreadcrumb.h"
 #include "Log.h"
 #include "Storage.h"
@@ -76,6 +77,16 @@ void BootDiag::logResetReason(Storage &storage)
                 storage,
                 "NookeelBox",
                 String("Last activity before reset: ") + CrashBreadcrumb::formatPreviousSnapshot());
+        }
+
+        if (reason == ESP_RST_BROWNOUT && BatteryMonitor::isAvailable())
+        {
+            Log::write(
+                storage,
+                "BootDiag",
+                String("Brownout reset — battery at boot: ") +
+                    BatteryMonitor::voltageMillivolts() + " mV (" +
+                    BatteryMonitor::percent() + "%, " + BatteryMonitor::stateLabel() + ").");
         }
     }
 

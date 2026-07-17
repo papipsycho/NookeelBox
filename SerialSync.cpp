@@ -1,5 +1,6 @@
 #include "SerialSync.h"
 
+#include "HardwareTest.h"
 #include "Log.h"
 #include "Storage.h"
 #include "config.h"
@@ -7,10 +8,16 @@
 namespace
 {
 constexpr char kSyncToken[] = "NOOKEELBOX_SYNC";
+constexpr char kTestToken[] = "TEST";
 constexpr char kFilePrefix[] = "FILE ";
 constexpr char kQuitToken[] = "QUIT";
 constexpr char kAckToken[] = "ACK";
 constexpr size_t kSerialChunkSize = 256;
+
+bool equalsIgnoreCase(const String &value, const char *token)
+{
+    return value.equalsIgnoreCase(token);
+}
 } // namespace
 
 SerialSync::SerialSync(Storage &storage)
@@ -61,9 +68,26 @@ void SerialSync::loop()
 
 void SerialSync::processLine(const String &line)
 {
+    String trimmed = line;
+    trimmed.trim();
+    if (trimmed.length() == 0)
+    {
+        return;
+    }
+
     if (state_ == State::Idle)
     {
-        if (line != kSyncToken)
+        if (equalsIgnoreCase(trimmed, kTestToken))
+        {
+            Log::write(storage_, "HardwareTest", "Serial command TEST — starting wiring test.");
+            sendLine("TEST START");
+            HardwareTest::runInteractive(storage_);
+            Log::write(storage_, "HardwareTest", "Serial command TEST — finished.");
+            sendLine("TEST DONE");
+            return;
+        }
+
+        if (trimmed != kSyncToken)
         {
             return;
         }
@@ -85,7 +109,7 @@ void SerialSync::processLine(const String &line)
         return;
     }
 
-    if (line == kQuitToken)
+    if (trimmed == kQuitToken)
     {
         storage_.refreshMp3List();
         state_ = State::Idle;
@@ -95,21 +119,21 @@ void SerialSync::processLine(const String &line)
         return;
     }
 
-    if (!line.startsWith(kFilePrefix))
+    if (!trimmed.startsWith(kFilePrefix))
     {
         sendLine("ERR Unknown command");
         return;
     }
 
-    const int firstSpace = line.indexOf(' ', strlen(kFilePrefix));
+    const int firstSpace = trimmed.indexOf(' ', strlen(kFilePrefix));
     if (firstSpace < 0)
     {
         sendLine("ERR Bad FILE command");
         return;
     }
 
-    currentFilename_ = line.substring(strlen(kFilePrefix), firstSpace);
-    expectedBytes_ = static_cast<size_t>(line.substring(firstSpace + 1).toInt());
+    currentFilename_ = trimmed.substring(strlen(kFilePrefix), firstSpace);
+    expectedBytes_ = static_cast<size_t>(trimmed.substring(firstSpace + 1).toInt());
     receivedBytes_ = 0;
     chunkCollected_ = 0;
     chunkTarget_ = 0;

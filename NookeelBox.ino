@@ -1,11 +1,9 @@
 #include "AudioPlayer.h"
 #include "BatteryLowLed.h"
 #include "BatteryMonitor.h"
-#include "BatteryRunTest.h"
 #include "BootReset.h"
 #include "BootDiag.h"
 #include "HardwareTest.h"
-#include "HardwareTestSchedule.h"
 #include "Log.h"
 #include "PowerMode.h"
 #include "SerialSync.h"
@@ -27,12 +25,30 @@ SerialSync serialSync(storage);
 
 bool g_sdReady = false;
 bool g_audioReady = false;
+bool g_debugBoot = false;
 
 namespace
 {
+bool waitForSerialMonitor(uint32_t timeoutMs)
+{
+    const uint32_t deadline = millis() + timeoutMs;
+    while (!PowerMode::isSerialMonitorOpen() && millis() < deadline)
+    {
+        delay(10);
+    }
+
+    return PowerMode::isSerialMonitorOpen();
+}
+
 void applyStatusLed(bool sdReady, bool audioReady, bool wifiExpected, bool webReady)
 {
-    if (sdReady && audioReady && (!wifiExpected || webReady))
+    if (BatteryMonitor::isAvailable() && !BatteryMonitor::allowPlayback())
+    {
+        StatusLed::setState(StatusLedState::BatteryLow);
+        return;
+    }
+
+    if (sdReady && audioReady && storage.count() > 0 && (!wifiExpected || webReady))
     {
         StatusLed::setState(StatusLedState::Ready);
         return;
@@ -96,19 +112,38 @@ void setup()
 {
     Serial.begin(Config::SerialBaudRate);
     PowerMode::begin();
-    WifiSwitch::begin();
+
+    // Serial Monitor ouvert → boot debug (logs détaillés, PAS le hardware test).
+    // Hardware test = commande série "TEST" uniquement (sinon démarrage trop lent).
+    const uint32_t monitorWaitMs = PowerMode::isUsbCableConnected()
+                                       ? Config::SerialMonitorUsbWaitMs
+                                       : Config::SerialMonitorFastProbeMs;
+    g_debugBoot = waitForSerialMonitor(monitorWaitMs);
+    if (g_debugBoot)
+    {
+        delay(100);
+    }
+
+    WifiSwitch::begin(storage);
     BatteryMonitor::begin();
     BatteryLowLed::begin();
     StatusLed::begin();
     StatusLed::setState(StatusLedState::Booting);
-    StatusLed::wait(150);
+    if (g_debugBoot)
+    {
+        StatusLed::wait(150);
+    }
 
     pinMode(Config::Pins::Sw520, INPUT_PULLUP);
-    const bool runWiringTest = digitalRead(Config::Pins::Sw520) == Config::Sw520ActiveLevel;
+    const bool runWiringTest =
+        g_debugBoot && digitalRead(Config::Pins::Sw520) == Config::Sw520ActiveLevel;
 
     if (!storage.begin())
     {
-        Serial.println("[NookeelBox] ERROR: SD card failed to start. Logs and MP3 files are unavailable.");
+        if (g_debugBoot)
+        {
+            Serial.println("[NookeelBox] ERROR: SD card failed to start. Logs and MP3 files are unavailable.");
+        }
     }
 
     if (runWiringTest)
@@ -116,26 +151,34 @@ void setup()
         HardwareTest::runInteractive(storage);
     }
 
-    BootDiag::logResetReason(storage);
-    if (BatteryMonitor::isAvailable())
+    BatteryMonitor::loop(false, storage);
+
+    if (g_debugBoot)
     {
-        Log::write(
-            storage,
-            "Battery",
-            BatteryMonitor::formatStatus(PowerMode::isUsbCableConnected()));
+        BootDiag::logResetReason(storage);
+        if (BatteryMonitor::isAvailable())
+        {
+            Log::write(
+                storage,
+                "Battery",
+                BatteryMonitor::formatStatus(PowerMode::isUsbCableConnected()));
+        }
+        else if (Config::BatteryAdcPin != Config::GpioDisabled)
+        {
+            Log::write(
+                storage,
+                "Battery",
+                "Voltage divider wired but reading looks invalid — check GPIO and resistors.");
+        }
+        StatusLed::wait(100);
     }
-    else if (Config::Pins::BatteryAdc != Config::Pins::GpioDisabled)
-    {
-        Log::write(storage, "Battery", "Voltage divider wired but reading looks invalid — check GPIO and resistors.");
-    }
-    StatusLed::wait(100);
 
     settings.begin();
     const bool audioReady = audio.begin(settings.audioGain());
     tiltTrigger.begin();
     bootReset.begin();
 
-    WifiSwitch::applyInitialState(web);
+    WifiSwitch::applyInitialState(web, storage);
     const bool wifiExpected = WifiSwitch::isEnabled();
     const bool webReady = web.isActive();
 
@@ -143,41 +186,53 @@ void setup()
     g_sdReady = sdReady;
     g_audioReady = audioReady;
     applyStatusLed(sdReady, audioReady, wifiExpected, webReady);
-    logStartupStatus(sdReady, audioReady, wifiExpected, webReady);
-    BatteryRunTest::begin(storage);
-    HardwareTestSchedule::begin(storage);
 
-    Log::write(storage, "NookeelBox", "NookeelBox started.");
-    Log::write(storage, "NookeelBox", "Tip: close the Wi-Fi switch (GPIO21 LOW) to enable the access point.");
-    Log::write(storage, "NookeelBox", "Tip: triple-press BOOT quickly to restore default Wi-Fi.");
-
-    if (webReady)
+    if (g_debugBoot)
     {
-        HardwareTest::writeStartupReport(storage, settings, audioReady);
+        logStartupStatus(sdReady, audioReady, wifiExpected, webReady);
+        Log::write(storage, "NookeelBox", "Debug boot — Serial Monitor detected.");
+        Log::write(storage, "NookeelBox", "NookeelBox started.");
+        Log::write(storage, "NookeelBox", "Tip: type TEST in Serial Monitor to run the hardware test.");
+        Log::write(storage, "NookeelBox", "Tip: close the Wi-Fi switch (GPIO21 to 3V3) to enable the access point.");
+        Log::write(storage, "NookeelBox", "Tip: triple-press BOOT quickly to restore default Wi-Fi.");
+    }
+    else
+    {
+        Log::write(storage, "NookeelBox", "Fast boot — ready.");
     }
 }
 
 void loop()
 {
     StatusLed::loop();
-    BatteryLowLed::loop();
+    BatteryLowLed::loop(
+        g_sdReady && g_audioReady && storage.count() > 0 && BatteryMonitor::allowPlayback());
     audio.loop();
+
+    // Tilt en priorité : libérer la SD du scan, puis lire le SW-520 avant tout
+    // travail SD long (sinon la LED du module clignote mais le son est raté).
+    storage.pauseBackgroundScan();
+    if (!serialSync.isBusy())
+    {
+        tiltTrigger.loop();
+        bootReset.loop();
+    }
+
+    BatteryMonitor::loop(audio.isPlaying(), storage);
+    serialSync.loop();
+
+    if (!audio.isPlaying() && !serialSync.isBusy())
+    {
+        storage.flushPendingLogs();
+        storage.loop(true);
+    }
+
+    WifiSwitch::loop(web, storage);
 
     if (!audio.isPlaying() && WifiSwitch::isEnabled())
     {
         web.resumeIfSuspended();
     }
-
-    serialSync.loop();
-    if (serialSync.isBusy())
-    {
-        return;
-    }
-
-    storage.flushPendingLogs();
-    WifiSwitch::loop(web);
-    BatteryRunTest::loop(storage, web.isActive());
-    HardwareTestSchedule::loop(storage, settings, audio, serialSync, g_audioReady);
 
     applyStatusLed(
         g_sdReady,
@@ -185,13 +240,8 @@ void loop()
         WifiSwitch::isEnabled(),
         web.isActive());
 
-    if (web.isUploadSessionActive())
+    if (web.isActive())
     {
         web.loop();
-        return;
     }
-
-    web.loop();
-    tiltTrigger.loop();
-    bootReset.loop();
 }

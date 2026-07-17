@@ -59,6 +59,9 @@ void StatusLed::loop()
     case StatusLedState::HardwareError:
         halfPeriodMs = 250;
         break;
+    case StatusLedState::BatteryLow:
+        halfPeriodMs = 180;
+        break;
     default:
         return;
     }

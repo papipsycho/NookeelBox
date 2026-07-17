@@ -1,5 +1,6 @@
 #include "AudioPlayer.h"
 
+#include "BatteryMonitor.h"
 #include "CrashBreadcrumb.h"
 #include "Log.h"
 #include "Storage.h"
@@ -113,6 +114,12 @@ bool AudioPlayer::play(const char *filename)
         return false;
     }
 
+    if (!BatteryMonitor::allowPlayback())
+    {
+        Log::write(storage_, "Audio", "low battery: playback disabled");
+        return false;
+    }
+
     if (filename == nullptr || filename[0] == '\0')
     {
         Log::write(storage_, "Audio", "ERROR: empty filename.");
@@ -121,23 +128,24 @@ bool AudioPlayer::play(const char *filename)
 
     stopPlayback();
 
-    Log::write(storage_, "Audio", String("Playing ") + filename + "...");
+    // Pas de Log::write ici : ouvrir/flush la SD avant le decode ajoute plusieurs
+    // secondes de latence. Serial + defer, puis log SD plus tard.
+    Serial.printf("[Audio] Playing %s\n", filename);
     CrashBreadcrumb::setPhase(String("audio:start ") + filename);
     source_ = new (std::nothrow) AudioFileSourceSD(filename);
 
     if (source_ == nullptr || !source_->isOpen())
     {
-        Log::write(storage_, "Audio", String("ERROR: unable to open ") + filename + ".");
+        Serial.printf("[Audio] ERROR: unable to open %s\n", filename);
+        storage_.deferLog("Audio", String("ERROR: unable to open ") + filename + ".");
         releaseSource();
         return false;
     }
 
-    const size_t fileSize = storage_.managedFileSize(filename);
-    Log::write(storage_, "Audio", String("SD file size: ") + fileSize + " bytes.");
-
     if (!decoder_->begin(source_, output_))
     {
-        Log::write(storage_, "Audio", String("ERROR: unable to decode ") + filename + ".");
+        Serial.printf("[Audio] ERROR: unable to decode %s\n", filename);
+        storage_.deferLog("Audio", String("ERROR: unable to decode ") + filename + ".");
         releaseSource();
         return false;
     }
@@ -145,6 +153,7 @@ bool AudioPlayer::play(const char *filename)
     playStartedMs_ = millis();
     playbackLocked_ = true;
     CrashBreadcrumb::setPhase(String("audio:decode ") + filename);
+    storage_.deferLog("Audio", String("Playing ") + filename + "...");
     return true;
 }
 

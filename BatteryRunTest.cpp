@@ -70,13 +70,15 @@ void BatteryRunTest::loop(Storage &storage, bool wifiActive)
     if (BatteryMonitor::isAvailable())
     {
         message += ", battery ";
-        message += BatteryMonitor::readPercent();
+        message += BatteryMonitor::percent();
         message += "% (";
-        const uint32_t voltageMv = BatteryMonitor::readVoltageMillivolts();
+        const uint32_t voltageMv = BatteryMonitor::voltageMillivolts();
         message += voltageMv / 1000UL;
         message += ".";
         message += (voltageMv % 1000UL) / 10UL;
-        message += " V)";
+        message += " V, ";
+        message += BatteryMonitor::stateLabel();
+        message += ")";
     }
 
     CrashBreadcrumb::setPhase("battery-test");

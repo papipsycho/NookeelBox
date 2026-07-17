@@ -12,6 +12,8 @@ bool Storage::begin()
 {
     files_.clear();
     ready_ = false;
+    scanInProgress_ = false;
+    scanEntriesProcessed_ = 0;
 
     note("Initializing SD card...");
 
@@ -34,14 +36,41 @@ bool Storage::begin()
         return false;
     }
 
-    if (!scanMp3Directory())
+    // SD utilisable tout de suite : on indexe un premier lot, le reste en fond.
+    ready_ = true;
+    scanInProgress_ = true;
+    scanEntriesProcessed_ = 0;
+    pollMp3Scan(Config::Mp3ScanBootChunk);
+
+    note(String("SD card ready, ") + count() + " MP3 file(s) indexed (scan continues in background).");
+    return true;
+}
+
+void Storage::loop(bool allowBackgroundScan)
+{
+    if (!allowBackgroundScan || !ready_ || !scanInProgress_ || uploadFile_)
     {
-        return false;
+        if (!allowBackgroundScan)
+        {
+            pauseBackgroundScan();
+        }
+        return;
     }
 
-    ready_ = true;
-    note(String("SD card ready, ") + count() + " MP3 file(s).");
-    return true;
+    pollMp3Scan(Config::Mp3ScanLoopChunk);
+}
+
+void Storage::pauseBackgroundScan()
+{
+    closeMp3ScanDir();
+}
+
+void Storage::closeMp3ScanDir()
+{
+    if (scanDir_)
+    {
+        scanDir_.close();
+    }
 }
 
 void Storage::note(const String &message)
@@ -91,6 +120,23 @@ void Storage::flushPendingLogs()
     pendingLogs_.swap(remaining);
 }
 
+void Storage::shutdown()
+{
+    flushPendingLogs();
+
+    if (uploadFile_)
+    {
+        cancelUpload();
+    }
+
+    files_.clear();
+    ready_ = false;
+    scanInProgress_ = false;
+    scanEntriesProcessed_ = 0;
+    closeMp3ScanDir();
+    SD.end();
+}
+
 bool Storage::ensureDirectory(const char *path)
 {
     if (SD.exists(path))
@@ -120,45 +166,116 @@ bool Storage::ensureDirectory(const char *path)
 bool Storage::scanMp3Directory()
 {
     files_.clear();
+    scanEntriesProcessed_ = 0;
+    scanInProgress_ = true;
 
-    File directory = SD.open(Config::Directories::Mp3);
-    if (!directory || !directory.isDirectory())
+    // Full blocking scan (uploads / refresh) — process until done.
+    while (scanInProgress_)
+    {
+        if (!pollMp3Scan(32))
+        {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+bool Storage::ensureMp3ScanDirOpen()
+{
+    if (scanDir_)
+    {
+        return true;
+    }
+
+    scanDir_ = SD.open(Config::Directories::Mp3);
+    if (!scanDir_ || !scanDir_.isDirectory())
     {
         note(String("ERROR: unable to open ") + Config::Directories::Mp3 + ".");
-        directory.close();
+        closeMp3ScanDir();
+        scanInProgress_ = false;
         return false;
     }
 
-    File entry = directory.openNextFile();
-    while (entry)
+    // Reprise après pause : sauter les entrées déjà vues (une seule fois).
+    for (size_t index = 0; index < scanEntriesProcessed_; ++index)
     {
+        File skipped = scanDir_.openNextFile();
+        if (!skipped)
+        {
+            finishMp3Scan();
+            return false;
+        }
+        skipped.close();
+    }
+
+    return true;
+}
+
+bool Storage::pollMp3Scan(uint8_t maxNewFiles)
+{
+    if (!scanInProgress_)
+    {
+        return true;
+    }
+
+    if (!ensureMp3ScanDirOpen())
+    {
+        return false;
+    }
+
+    uint8_t added = 0;
+    // Budget court pour ne pas rater les bascules SW-520.
+    const uint32_t deadlineMs = millis() + 5UL;
+
+    while (added < maxNewFiles && millis() < deadlineMs)
+    {
+        File entry = scanDir_.openNextFile();
+        if (!entry)
+        {
+            finishMp3Scan();
+            return true;
+        }
+
+        ++scanEntriesProcessed_;
+
         if (!entry.isDirectory())
         {
             const char *rawName = entry.name();
-            if (rawName == nullptr)
+            if (rawName != nullptr)
             {
-                continue;
-            }
-
-            const String fullPath = mp3PathFromEntryName(rawName);
-            if (fullPath.length() > 0 && !contains(fullPath))
-            {
-                files_.push_back(fullPath);
+                const String fullPath = mp3PathFromEntryName(rawName);
+                if (fullPath.length() > 0 && !contains(fullPath))
+                {
+                    files_.push_back(fullPath);
+                    ++added;
+                }
             }
         }
 
         entry.close();
-        entry = directory.openNextFile();
     }
 
-    directory.close();
+    return true;
+}
 
-    // FAT enumeration order is not stable. Sorting keeps file indexes stable.
+void Storage::finishMp3Scan()
+{
+    closeMp3ScanDir();
+    scanInProgress_ = false;
     std::sort(files_.begin(), files_.end(), [](const String &left, const String &right) {
         return left.compareTo(right) < 0;
     });
 
-    return true;
+    if (ready_)
+    {
+        Log::write(*this, "Storage", String("MP3 index complete, ") + count() + " file(s).");
+    }
+}
+
+bool Storage::isMp3IndexComplete() const
+{
+    return ready_ && !scanInProgress_;
 }
 
 int Storage::count()
@@ -587,7 +704,8 @@ bool Storage::appendLog(const char *category, const String &message)
     }
 
     logFile.print(line);
-    logFile.flush();
+    // Pas de flush() à chaque ligne : sur microSD ça coûte facilement 1–3 s
+    // et retarde le démarrage audio après un tilt.
     logFile.close();
 
     return true;

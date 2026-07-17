@@ -10,6 +10,7 @@ enum class StatusLedState
     Ready,
     WifiError,
     HardwareError,
+    BatteryLow,
 };
 
 class StatusLed

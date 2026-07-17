@@ -19,7 +19,7 @@ public:
     TiltTrigger &operator=(const TiltTrigger &) = delete;
 
 private:
-    void handleActivation();
+    void handleActivation(uint32_t now);
 
     Storage &storage_;
     AudioPlayer &audio_;
@@ -28,6 +28,7 @@ private:
     uint8_t rawState_ = HIGH;
     uint8_t stableState_ = HIGH;
     uint32_t lastRawChangeMs_ = 0;
+    uint32_t lastTriggerMs_ = 0;
     bool initialized_ = false;
     bool armed_ = false;
 };

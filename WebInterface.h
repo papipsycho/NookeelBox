@@ -20,6 +20,8 @@ public:
     bool resumeIfSuspended();
     bool isSuspendedForPlayback() const;
     bool isActive() const;
+    bool isAccessPointHealthy() const;
+    void maintain();
     void loop();
     bool isUploadSessionActive() const;
     bool restartAccessPoint();
@@ -59,4 +61,12 @@ private:
     String uploadError_;
     bool active_ = false;
     bool suspendedForPlayback_ = false;
+    bool routesConfigured_ = false;
+    bool serverListening_ = false;
+    uint32_t lastHealthCheckMs_ = 0;
+    uint32_t lastRecoveryAttemptMs_ = 0;
+
+    void configureRoutesOnce();
+    bool startAccessPoint();
+    bool waitForAccessPointIp();
 };

@@ -36,7 +36,7 @@ String batteryBadgeHtml()
         {
             html += " charging";
         }
-        else if (BatteryMonitor::readPercent() < 20)
+        else if (BatteryMonitor::percent() < Config::BatteryLowLedPercent)
         {
             html += " low";
         }
@@ -45,7 +45,7 @@ String batteryBadgeHtml()
     html += "' aria-label='Battery level'>";
     if (BatteryMonitor::isAvailable())
     {
-        html += BatteryMonitor::readPercent();
+        html += BatteryMonitor::percent();
         html += "%";
     }
     else
@@ -58,24 +58,11 @@ String batteryBadgeHtml()
 }
 } // namespace
 
-bool WebInterface::begin()
+void WebInterface::configureRoutesOnce()
 {
-    if (active_)
+    if (routesConfigured_)
     {
-        return true;
-    }
-
-    Log::write(storage_, "Web", String("Starting access point ") + settings_.wifiSsid() + "...");
-
-    WiFi.persistent(false);
-    WiFi.mode(WIFI_AP);
-    configureAccessPointRadio();
-
-    if (!WiFi.softAP(settings_.wifiSsid().c_str(), settings_.wifiPassword().c_str()))
-    {
-        Log::write(storage_, "Web", "ERROR: unable to create the access point.");
-        active_ = false;
-        return false;
+        return;
     }
 
     server_.on("/", HTTP_GET, [this]() {
@@ -136,12 +123,75 @@ bool WebInterface::begin()
         server_.send(404, "text/plain; charset=utf-8", "Page not found");
     });
 
-    server_.begin();
+    routesConfigured_ = true;
+}
+
+bool WebInterface::waitForAccessPointIp()
+{
+    const uint32_t deadline = millis() + Config::WifiApReadyTimeoutMs;
+    while (millis() < deadline)
+    {
+        if (WiFi.softAPIP() != IPAddress(0, 0, 0, 0))
+        {
+            return true;
+        }
+
+        yield();
+        delay(20);
+    }
+
+    return WiFi.softAPIP() != IPAddress(0, 0, 0, 0);
+}
+
+bool WebInterface::startAccessPoint()
+{
+    WiFi.persistent(false);
+    WiFi.mode(WIFI_AP);
+    configureAccessPointRadio();
+
+    if (!WiFi.softAP(
+            settings_.wifiSsid().c_str(),
+            settings_.wifiPassword().c_str(),
+            Config::WifiApChannel,
+            0,
+            Config::WifiApMaxConnections))
+    {
+        return false;
+    }
+
+    return waitForAccessPointIp();
+}
+
+bool WebInterface::begin()
+{
+    if (active_)
+    {
+        return true;
+    }
+
+    Log::write(storage_, "Web", String("Starting access point ") + settings_.wifiSsid() + "...");
+
+    configureRoutesOnce();
+
+    if (!startAccessPoint())
+    {
+        Log::write(storage_, "Web", "ERROR: unable to create the access point.");
+        active_ = false;
+        return false;
+    }
+
+    if (!serverListening_)
+    {
+        server_.begin();
+        serverListening_ = true;
+    }
+
     Log::write(
         storage_,
         "Web",
         String("Interface available at http://") + WiFi.softAPIP().toString() + "/");
     active_ = true;
+    lastHealthCheckMs_ = millis();
     return true;
 }
 
@@ -153,7 +203,12 @@ void WebInterface::disable()
         return;
     }
 
-    server_.stop();
+    if (serverListening_)
+    {
+        server_.stop();
+        serverListening_ = false;
+    }
+
     WiFi.softAPdisconnect(true);
     WiFi.mode(WIFI_OFF);
     active_ = false;
@@ -170,7 +225,13 @@ void WebInterface::suspendForPlayback()
     }
 
     suspendedForPlayback_ = true;
-    server_.stop();
+
+    if (serverListening_)
+    {
+        server_.stop();
+        serverListening_ = false;
+    }
+
     WiFi.softAPdisconnect(true);
     WiFi.mode(WIFI_OFF);
     active_ = false;
@@ -205,26 +266,81 @@ bool WebInterface::isActive() const
     return active_;
 }
 
+bool WebInterface::isAccessPointHealthy() const
+{
+    if (!active_)
+    {
+        return true;
+    }
+
+    if (WiFi.getMode() != WIFI_AP)
+    {
+        return false;
+    }
+
+    return WiFi.softAPIP() != IPAddress(0, 0, 0, 0);
+}
+
+void WebInterface::maintain()
+{
+    if (!active_ || suspendedForPlayback_)
+    {
+        return;
+    }
+
+    const uint32_t now = millis();
+    if (now - lastHealthCheckMs_ < Config::WifiHealthCheckIntervalMs)
+    {
+        return;
+    }
+
+    lastHealthCheckMs_ = now;
+
+    if (isAccessPointHealthy())
+    {
+        return;
+    }
+
+    if (now - lastRecoveryAttemptMs_ < 10000UL)
+    {
+        return;
+    }
+
+    lastRecoveryAttemptMs_ = now;
+    Log::write(storage_, "Web", "Wi-Fi access point unhealthy — restarting.");
+    restartAccessPoint();
+}
+
 bool WebInterface::restartAccessPoint()
 {
+    if (serverListening_)
+    {
+        server_.stop();
+        serverListening_ = false;
+    }
+
     WiFi.softAPdisconnect(true);
     delay(100);
 
-    WiFi.mode(WIFI_AP);
-    configureAccessPointRadio();
-
-    if (!WiFi.softAP(settings_.wifiSsid().c_str(), settings_.wifiPassword().c_str()))
+    if (!startAccessPoint())
     {
         Log::write(storage_, "Web", "ERROR: unable to restart the access point.");
+        active_ = false;
         StatusLed::setState(StatusLedState::WifiError);
         return false;
     }
+
+    server_.begin();
+    serverListening_ = true;
+    active_ = true;
+    lastHealthCheckMs_ = millis();
 
     StatusLed::setState(StatusLedState::Ready);
     Log::write(
         storage_,
         "Web",
-        String("Access point restarted as ") + settings_.wifiSsid() + ".");
+        String("Access point restarted as ") + settings_.wifiSsid() +
+            " at http://" + WiFi.softAPIP().toString() + "/");
     return true;
 }
 
@@ -430,6 +546,15 @@ void WebInterface::handlePlay()
 
     if (!audio_.play(path.c_str()))
     {
+        if (!BatteryMonitor::allowPlayback())
+        {
+            server_.send(
+                503,
+                "application/json; charset=utf-8",
+                "{\"ok\":false,\"error\":\"Battery too low for playback.\"}");
+            return;
+        }
+
         server_.send(
             400,
             "application/json; charset=utf-8",
@@ -708,8 +833,9 @@ void WebInterface::handleBatteryApi()
     }
 
     const bool usbConnected = PowerMode::isUsbCableConnected();
-    const uint8_t percent = BatteryMonitor::readPercent();
-    const uint32_t voltageMv = BatteryMonitor::readVoltageMillivolts();
+    const uint8_t percent = BatteryMonitor::percent();
+    const uint32_t voltageMv = BatteryMonitor::voltageMillivolts();
+    const bool reliable = BatteryMonitor::isMeasurementReliable();
 
     char voltageText[12];
     snprintf(
@@ -720,19 +846,19 @@ void WebInterface::handleBatteryApi()
         (voltageMv % 1000UL) / 10UL);
 
     String json;
-    json.reserve(160);
+    json.reserve(220);
     json = "{\"ok\":true,\"percent\":";
     json += percent;
     json += ",\"voltage\":\"";
     json += voltageText;
-    json += "\",\"charging\":";
+    json += "\",\"state\":\"";
+    json += BatteryMonitor::stateLabel();
+    json += "\",\"reliable\":";
+    json += reliable ? "true" : "false";
+    json += ",\"charging\":";
     json += usbConnected ? "true" : "false";
     json += ",\"label\":\"";
-    json += percent;
-    json += "% (";
-    json += voltageText;
-    json += " V)";
-    json += usbConnected ? " — USB connected" : " — on battery";
+    json += BatteryMonitor::formatDetailLine(usbConnected);
     json += "\"}";
 
     server_.send(200, "application/json; charset=utf-8", json);
